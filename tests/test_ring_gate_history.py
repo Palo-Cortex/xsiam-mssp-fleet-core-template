@@ -215,3 +215,75 @@ def test_converge_window_allows_rollback_only_push(repo):
 def test_converge_window_ignores_unwindowed_rings(repo):
     ok, _ = ring_gate.converge_window("qa", POLICY, None, "HEAD", OUT_OF_WINDOW)
     assert ok
+
+
+# --- template history doesn't count ------------------------------------------
+def _from_template(repo, explicit_boundary=False):
+    """The repo's first commits are the TEMPLATE's, whose prod pinned X 0.5.0.
+    Then the setup wizard writes policies.yml with its marker and fleet history
+    begins: prod runs 1.0.0, then 2.0.0."""
+    repo.set_pin("prod", "X", "0.5.0")
+    repo.commit("template example pins", "2026-01-02T00:00:00Z")
+    repo.set_pin("prod", "X", None)
+    p = repo.root / "fleet" / "policies.yml"
+    p.write_text("# " + ring_gate.SETUP_MARKER + "\n" + yaml.safe_dump(POLICY, sort_keys=False))
+    repo.commit("Configure fleet with the setup wizard", "2026-05-01T00:00:00Z")
+    if explicit_boundary:
+        setup = repo.git("rev-parse", "HEAD")
+        p.write_text(yaml.safe_dump(POLICY, sort_keys=False))            # marker gone
+        repo.write("fleet/defaults.yml", {"base": [], "fleet_history_since": setup})
+        repo.commit("explicit boundary", "2026-05-02T00:00:00Z")
+    _prod_ran_then_moved_on(repo)
+
+
+def test_rollback_label_does_not_allow_template_only_versions(repo):
+    """Found on fleet-test-dqp: the template's prod.yml pinned a version this
+    fleet never ran, and `rollback` waived every gate for it."""
+    _from_template(repo)
+    repo.open_pr("rb", {"prod": {"X": "0.5.0"}}, commit_date="2026-07-25T15:00:00Z")
+
+    violations, notes = _gate("prod", OUT_OF_WINDOW, labels=["rollback"])
+
+    assert not any("ROLLBACK" in n for n in notes)
+    assert any("not present in source ring" in v for v in violations)
+
+
+def test_rollback_to_a_version_the_fleet_ran_still_works_after_setup(repo):
+    _from_template(repo)
+    repo.open_pr("rb", {"prod": {"X": "1.0.0"}}, commit_date="2026-07-25T15:00:00Z")
+
+    violations, notes = _gate("prod", OUT_OF_WINDOW, labels=["rollback"])
+
+    assert violations == [] and any("ROLLBACK" in n for n in notes)
+
+
+def test_explicit_history_boundary_from_the_base_branch(repo):
+    _from_template(repo, explicit_boundary=True)
+    repo.open_pr("rb", {"prod": {"X": "0.5.0"}}, commit_date="2026-07-25T15:00:00Z")
+
+    violations, _ = _gate("prod", OUT_OF_WINDOW, labels=["rollback"])
+
+    assert any("not present in source ring" in v for v in violations)
+
+
+def test_a_pr_cannot_move_the_history_boundary_back(repo):
+    _from_template(repo)
+    first = repo.git("rev-list", "--max-parents=0", "HEAD")
+    repo.git("checkout", "-q", "-b", "rb")
+    repo.write("fleet/defaults.yml", {"base": [], "fleet_history_since": first})
+    repo.set_pin("prod", "X", "0.5.0")
+    repo.commit("rb", "2026-07-25T15:00:00Z")
+
+    violations, _ = _gate("prod", OUT_OF_WINDOW, labels=["rollback"])
+
+    assert any("not present in source ring" in v for v in violations)
+
+
+def test_converge_window_does_not_waive_template_only_versions(repo):
+    _from_template(repo)
+    repo.merge_pr("rb", {"prod": {"X": "0.5.0"}}, "2026-07-25T15:00:00Z", "2026-07-25T15:00:00Z")
+    before = repo.git("rev-parse", "HEAD~1")
+
+    ok, reason = ring_gate.converge_window("prod", POLICY, before, "HEAD", OUT_OF_WINDOW)
+
+    assert not ok and "outside the change window" in reason

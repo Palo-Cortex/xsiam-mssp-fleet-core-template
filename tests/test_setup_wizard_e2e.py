@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from fleet_setup import config
-from fleet_setup.checks import FAIL, Doctor
+from fleet_setup.checks import FAIL, OK, Doctor
 from fleet_setup.ui import UI
 from fleet_setup.wizard import Abort, Wizard
 from setup_fakes import CATALOG, FakeGH, git, scratch_fleet
@@ -127,6 +127,8 @@ def test_full_setup_produces_a_valid_protected_fleet(tmp_path, monkeypatch, topo
     sections = Doctor(root, gh=gh, catalog_loader=lambda: CATALOG).run()
     fails = [(s, x) for s, res in sections for x in res if x.status == FAIL]
     assert fails == []
+    mq = [x for _s, res in sections for x in res if x.title == "merge queue"]
+    assert [x.status for x in mq] == [OK]
 
 
 def test_generated_fleet_passes_the_test_suite(tmp_path, monkeypatch):

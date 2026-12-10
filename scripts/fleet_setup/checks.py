@@ -296,8 +296,8 @@ class Doctor:
             prs = prot.get("required_pull_request_reviews")
             out.append(r(OK if prs is not None else WARN, "changes go through pull requests",
                          fix="" if prs is not None else "run the wizard's protections step"))
-        mq = any(any(rule.get("type") == "merge_queue" for rule in (rs.get("rules") or []))
-                 for rs in self.gh.rulesets())
+        mq = any(rule.get("type") == "merge_queue"
+                 for rule in self.gh.branch_rules(meta["default_branch"]))
         out.append(r(OK if mq else INFO, "merge queue",
                      "on" if mq else "off — converge still re-checks change windows"))
 

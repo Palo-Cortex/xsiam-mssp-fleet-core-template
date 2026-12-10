@@ -117,7 +117,11 @@ class FakeGH:
             "enforce_admins": {"enabled": enforce_admins}}
 
     def rulesets(self):
-        return [{"name": "fleet-merge-queue", "rules": [{"type": "merge_queue"}]}] if self.merge_queue else []
+        # Shaped like GitHub's list endpoint: no `rules` key.
+        return [{"id": 1, "name": "fleet-merge-queue", "enforcement": "active"}] if self.merge_queue else []
+
+    def branch_rules(self, branch):
+        return [{"type": "merge_queue", "ruleset_id": 1}] if self.merge_queue else []
 
     def ensure_merge_queue(self, name="fleet-merge-queue"):
         self.merge_queue = True

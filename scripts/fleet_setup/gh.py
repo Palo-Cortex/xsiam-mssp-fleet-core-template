@@ -229,7 +229,7 @@ class GitHub:
     def branch_rules(self, branch):
         """Rules in force on `branch` (repo and org rulesets). The list-rulesets
         endpoint omits each ruleset's `rules`, so it can't answer this."""
-        ok, res = self.try_api("GET", f"repos/{self.repo}/rules/branches/{branch}")
+        ok, res = self.try_api("GET", f"repos/{self.repo}/rules/branches/{branch}?per_page=100")
         return res if ok and isinstance(res, list) else []
 
     def ensure_merge_queue(self, name="fleet-merge-queue"):

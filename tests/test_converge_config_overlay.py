@@ -80,7 +80,7 @@ def _zip_pack(tmp_path, name="pack.zip", **kw):
 
 def _snapshotting_run(capture):
     """Stand-in for subprocess.run that records the staged tree it would upload."""
-    def run(cmd, cwd=None, env=None, check=None):
+    def run(cmd, cwd=None, env=None, check=None, **_kwargs):
         root = Path(cwd)
         capture["cmd"] = cmd
         capture["files"] = {

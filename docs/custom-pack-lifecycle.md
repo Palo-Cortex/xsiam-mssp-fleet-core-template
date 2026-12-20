@@ -52,10 +52,18 @@ Then pin it in dev. One PR, three changes:
 
 The dev pin is **inert**: converge iterates each tenant's *composition* and
 looks pins up per composed pack, and nothing in dev composes this pack (not
-`defaults.yml › base`, no subscribed group, no dev tenant `extras:`). That is
-why all three changes are safe in a single PR — nothing tries to fetch the
-zip before it exists. The pin exists purely as ring-gate's entry turnstile:
-a version can only reach `qa.yml` by promotion from `dev.yml` (no-skip).
+`defaults.yml › base`, no subscribed group, no dev tenant `extras:`). Tenant-first,
+it stays that way on purpose: the dev tenant keeps the raw console content and
+must not get the packaged pack on top of it. The pin exists purely as ring-gate's
+entry turnstile: a version can only reach `qa.yml` by promotion from `dev.yml`
+(no-skip).
+
+Ordering is not a reason to split the PR: converge calls `release.yml` first
+(`plan` needs `release`), so a merge that adds the pack, the catalog entry, a pin
+*and* a composition publishes the zip before any tenant converges. (Proven on a
+test fleet: one PR added a pack + dev pin + dev tenant `extras:`; the same run
+released `<id>-v1.0.0` and then installed it.) Use that when a dev tenant
+*should* run the packaged pack (repo-first, or a throwaway test pack).
 
 - **PR gate (ring-gate):** pytest, resolve for all rings, namespace lint,
   catalog-sync check. The dev pin passes freely — dev is a head ring.

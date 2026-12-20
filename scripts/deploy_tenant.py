@@ -610,7 +610,7 @@ def converge(tenant, apply, offline, installed_fixture):
         print("  (none)")
     else:
         for pid in orphans:
-            print(f"  DELETE {pid}   (installed {installed.get(pid)}, no longer pinned)")
+            print(f"  DELETE {pid}   (installed {installed.get(pid)}, not composed for this tenant)")
 
     if not apply:
         print("\n# dry-run — nothing fetched, uploaded, or deleted.")

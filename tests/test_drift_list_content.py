@@ -27,7 +27,6 @@ PACK = "soc-optimization-unified"
 LIST_ID = "SOCFrameworkActions_V3"
 OTHER_LIST_ID = "SOCExecutionList_V3"
 
-SAMPLE_STATE = "fixtures/installed_state.sample.yml"
 
 # The pinned pack's shipped List content — the baseline every expectation
 # starts from (one action live, one shadowed, one carrying a nested threshold).
@@ -53,24 +52,38 @@ def _yaml(tmp_path, name, data):
 
 
 # --- no new fixtures: byte-identical behavior --------------------------------
-@pytest.mark.skip(reason="Template drift hard-coded to match sample")
-def test_without_list_fixtures_output_and_exit_are_unchanged(monkeypatch, capsys):
-    """The existing invocation against the real fleet is untouched: no List row
-    anywhere, the pack-only summary line, exit 1 for the two seeded pack drifts."""
-    code, out = _run(monkeypatch, capsys, "--state", SAMPLE_STATE)
+def _two_pack_drifts(temp_fleet, tmp_path):
+    """A self-contained fleet with two seeded pack drifts and no List fixtures.
 
+    These tests used to run against the REAL fleet/ with the template's sample
+    installed state, so they broke on any real fleet (different tenants) and on
+    a `local` pin for a pack that isn't in tests/fixtures/Packs (conftest points
+    PACKS_DIR there while the real pins were resolved)."""
+    temp_fleet.pins("dev", {PACK: "1.0.0", "other-pack": "2.0.0"})
+    a = temp_fleet.tenant("t_drift_a", ring="dev", extras=[PACK])
+    b = temp_fleet.tenant("t_drift_b", ring="dev", extras=["other-pack"])
+    return ["--state", _yaml(tmp_path, "state.yml",
+                             {a: {PACK: "0.9.0"}, b: {"other-pack": "1.9.0"}})]
+
+
+def test_without_list_fixtures_output_and_exit_are_unchanged(temp_fleet, tmp_path,
+                                                             monkeypatch, capsys):
+    """Without the List flags: no List row anywhere, the pack-only summary line,
+    exit 1 for the two seeded pack drifts."""
+    code, out = _run(monkeypatch, capsys, *_two_pack_drifts(temp_fleet, tmp_path))
     assert code == 1
     assert "LIST" not in out
     assert "  DRIFT DETECTED: 2 pack(s) out of sync across the fleet." in out
 
 
-def test_without_list_fixtures_json_shape_is_unchanged(monkeypatch, capsys):
+def test_without_list_fixtures_json_shape_is_unchanged(temp_fleet, tmp_path,
+                                                       monkeypatch, capsys):
     """--json carries exactly the keys it carried before this feature."""
-    code, out = _run(monkeypatch, capsys, "--state", SAMPLE_STATE, "--json")
-
+    code, out = _run(monkeypatch, capsys, *_two_pack_drifts(temp_fleet, tmp_path), "--json")
     assert code == 1
     data = json.loads(out)
     assert set(data) == {"reports", "total_drift"}
+    assert data["total_drift"] == 2
     for report in data["reports"]:
         assert set(report) == {"tenant", "ring", "rows", "drift", "unmanaged"}
 
@@ -304,13 +317,14 @@ def test_type_conflict_at_the_list_root_is_drift_with_a_root_marker(
     assert "(root)" in out
 
 
-def test_either_list_fixture_alone_is_an_error(monkeypatch, capsys, tmp_path):
+def test_either_list_fixture_alone_is_an_error(temp_fleet, monkeypatch, capsys, tmp_path):
     """The two fixtures are the two halves of one comparison; one alone cannot
     be checked, so the run errors instead of silently checking nothing."""
     half = _yaml(tmp_path, "half.yml", {})
+    state = _yaml(tmp_path, "state.yml", {})
     for flag in ("--lists-state", "--pinned-lists"):
         monkeypatch.setattr(sys, "argv",
-                            ["drift_check.py", "--state", SAMPLE_STATE, flag, half])
+                            ["drift_check.py", "--state", state, flag, half])
         with pytest.raises(SystemExit) as exc:
             drift_check.main()
         err = capsys.readouterr().err

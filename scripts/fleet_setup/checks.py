@@ -11,6 +11,7 @@ Sections:
   GitHub         Environments, per-tenant secrets, protections, App, go-live
 """
 import re
+import json
 import subprocess
 import sys
 from collections import namedtuple
@@ -22,6 +23,52 @@ from .gh import GhError, GitHub
 Result = namedtuple("Result", "status title detail fix")
 OK, WARN, FAIL, INFO, SKIP = "ok", "warn", "fail", "info", "skip"
 SECRET_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+
+
+def _resolved_packs(tenant):
+    """{pack id: version} for one resolve.py --json entry (base, groups, extras…)."""
+    out = {}
+    for v in tenant.values():
+        if isinstance(v, list):
+            for p in v:
+                if isinstance(p, dict) and "id" in p:
+                    out[p["id"]] = p.get("version")
+    return out
+
+
+def shared_host_checks(resolved):
+    """Tenants with the same host guard token point at the same XSIAM tenant.
+
+    Normal in a lab (one XSIAM behind dev/qa/prod), never for real customers.
+    If their compositions differ, converging one plans to orphan-delete the
+    others' packs (seen on fleet-test-dqp: prod-tenant-2 planned
+    `DELETE soc-crowdstrike-falcon`, held only by FLEET_ALLOW_DELETE being off).
+    Secrets can't be read, so the guard token is the stand-in for the URL."""
+    by_host = {}
+    for t in resolved:
+        if t.get("host_token"):
+            by_host.setdefault(t["host_token"], {})[t["tenant"]] = _resolved_packs(t)
+    shared = {h: ts for h, ts in by_host.items() if len(ts) > 1}
+    if not shared:
+        return [r(OK, "each tenant has its own XSIAM host")] if by_host else []
+    res = []
+    for host, ts in sorted(shared.items()):
+        names = ", ".join(sorted(ts))
+        ids = [set(p) for p in ts.values()]
+        if any(i != ids[0] for i in ids):
+            diff = sorted(set.union(*ids) - set.intersection(*ids))
+            res.append(r(WARN, f"tenants share XSIAM host '{host}'",
+                         f"{names} compose different packs ({', '.join(diff)}) — with "
+                         "FLEET_ALLOW_DELETE on, converging one deletes the others' packs",
+                         "give them the same composition, or point each at its own XSIAM tenant"))
+        elif len({tuple(sorted(p.items())) for p in ts.values()}) > 1:
+            res.append(r(INFO, f"tenants share XSIAM host '{host}'",
+                         f"{names} pin different versions — each converge overwrites the "
+                         "others' (drift reports it); fine for a lab"))
+        else:
+            res.append(r(INFO, f"tenants share XSIAM host '{host}'",
+                         f"{names} (same packs and versions — a lab setup?)"))
+    return res
 
 
 def r(status, title, detail="", fix=""):
@@ -123,11 +170,18 @@ class Doctor:
             out.append(r(FAIL if problems else OK, f"tenant {t}", "; ".join(problems),
                          "fix fleet/tenants/%s.yml" % t if problems else ""))
 
+        resolved = []
         for ring in sorted(all_rings):
             code, msg = self._script("resolve.py", "--ring", ring, "--json")
             out.append(r(OK if code == 0 else FAIL, f"ring '{ring}' resolves (every pack pinned)",
                          "" if code == 0 else msg.splitlines()[-1],
                          "" if code == 0 else f"pin the missing pack(s) in fleet/pins/{ring}.yml"))
+            if code == 0:
+                try:
+                    resolved += json.loads(msg)
+                except ValueError:
+                    pass
+        out += shared_host_checks(resolved)
         for title, args, fix in [
             ("namespace contract", ["namespace_lint.py"], "see the message above"),
             ("Config Overlays", ["config_overlay_lint.py"], "see the message above"),

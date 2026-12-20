@@ -360,6 +360,40 @@ def apply_config_overlay(pack_dir, config_overlay):
     return consumed
 
 
+# demisto-sdk prints the HTTP reason in its UPLOAD SUMMARY table; these are the
+# server/gateway-side ones worth retrying (seen live: two "Bad Gateway" failures
+# in one day on a shared XSIAM tenant). Anything else (validation, auth, content)
+# fails at once. Uploads are idempotent (converge re-uploads every run).
+TRANSIENT_UPLOAD_ERRORS = ("Bad Gateway", "Service Unavailable", "Gateway Timeout",
+                           "Too Many Requests")
+UPLOAD_ATTEMPTS = 3
+UPLOAD_RETRY_DELAYS = (20, 60)      # seconds before attempt 2, 3
+
+
+def run_upload(cmd, cwd, env):
+    """Run one `demisto-sdk upload`, retrying transient gateway/server errors.
+
+    Output is captured (to spot the error) and echoed, so CI logs look as before.
+    On final failure raises CalledProcessError, the same as check=True did."""
+    for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+        res = subprocess.run(cmd, cwd=cwd, env=env, check=False,
+                             capture_output=True, text=True)
+        out = (getattr(res, "stdout", None) or "") + (getattr(res, "stderr", None) or "")
+        if out:
+            print(out, end="" if out.endswith("\n") else "\n", flush=True)
+        rc = getattr(res, "returncode", 0)
+        if rc == 0:
+            return res
+        transient = next((m for m in TRANSIENT_UPLOAD_ERRORS if m in out), None)
+        if not transient or attempt == UPLOAD_ATTEMPTS:
+            raise subprocess.CalledProcessError(rc, cmd, output=getattr(res, "stdout", None),
+                                                stderr=getattr(res, "stderr", None))
+        delay = UPLOAD_RETRY_DELAYS[min(attempt - 1, len(UPLOAD_RETRY_DELAYS) - 1)]
+        print(f"  ↻ upload failed with '{transient}' (attempt {attempt}/{UPLOAD_ATTEMPTS}); "
+              f"retrying in {delay}s", flush=True)
+        time.sleep(delay)
+
+
 def sdk_upload(zip_path, creds, config_overlay=None):
     """Upload one fetched release zip to an XSIAM tenant via demisto-sdk.
 
@@ -417,9 +451,9 @@ def sdk_upload(zip_path, creds, config_overlay=None):
                 f"found {[d.name for d in pack_dirs]}"
             )
         consumed = apply_config_overlay(pack_dirs[0], config_overlay)
-        subprocess.run(
+        run_upload(
             ["demisto-sdk", "upload", "-i", f"Packs/{pack_dirs[0].name}", "--xsiam", "--zip"],
-            cwd=root, env=env, check=True,
+            cwd=root, env=env,
         )
     return consumed
 
@@ -438,9 +472,9 @@ def sdk_upload_source(pack_name, creds):
     in sdk_upload(). TLS is verified, so no --insecure.
     """
     env = {**os.environ, **creds, "DEMISTO_SDK_IGNORE_CONTENT_WARNING": "1"}
-    subprocess.run(
+    run_upload(
         ["demisto-sdk", "upload", "-i", f"Packs/{pack_name}", "--xsiam", "--zip"],
-        cwd=_resolve.PACKS_DIR.parent, env=env, check=True,
+        cwd=_resolve.PACKS_DIR.parent, env=env,
     )
 
 

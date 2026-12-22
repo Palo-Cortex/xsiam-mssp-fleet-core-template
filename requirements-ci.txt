@@ -6,7 +6,7 @@
 #   base:      pyyaml                      (plan, drift, promote)
 #   gate:      pyyaml pytest textual       (ring-gate)
 #   deploy:    pyyaml demisto-sdk pebble   (converge-tenant, release)
-pyyaml==6.0.4
+pyyaml==6.0.5
 pytest==9.2.0
 textual==8.2.8
 demisto-sdk==1.39.15

@@ -205,8 +205,9 @@ def test_interactive_run_with_mostly_defaults(tmp_path):
     """Drive the real prompts with keystrokes (Enter = default), QA → Prod."""
     root = scratch_fleet(tmp_path)
     keys = iter([
-        # step 2: not an MSSP, QA→Prod, defaults for soak/window, no self-publish, drop example pack
-        "n", "2", "", "", "", "", "", "n", "",
+        # step 2: not an MSSP, QA→Prod, defaults for soak/window, drop example pack
+        # (non-MSSPs aren't asked about self-publishing tenant owners)
+        "n", "2", "", "", "", "", "", "",
         # step 3: default base packs
         "",
         # step 4: qa tenant (console URL is auto-corrected), then prod tenant as canary, then stop
@@ -234,6 +235,7 @@ def test_interactive_run_with_mostly_defaults(tmp_path):
     wiz.run()
 
     assert next(keys, None) is None, "every scripted answer should have been used"
+    assert "publish their own content" not in out.getvalue()
     assert config.chain(root) == ["qa", "prod"]
     t = config.tenants(root)
     assert t["acme-qa"]["ring"] == "qa" and t["acme-prod"]["ring"] == "prod"
@@ -418,3 +420,22 @@ def test_app_not_installed_stops_an_unattended_run_with_the_link(tmp_path, monke
     from fleet_setup.ui import AnswerError
     with pytest.raises(AnswerError, match="installations/new"):
         wiz.run()
+
+
+def test_non_mssp_is_not_asked_about_self_publishing(tmp_path, monkeypatch):
+    """Found on fleet-test-qp: a non-MSSP was asked whether tenant owners
+    publish their own content. That's an MSSP's customers; a single
+    organisation owns every tenant. A contradictory answers file warns and
+    the per-tenant prefix is never set."""
+    monkeypatch.setenv("WIZ_TEST_KEY", "k")
+    root = scratch_fleet(tmp_path)
+    ans = _answers("qa-prod", ["qa", "prod"])
+    ans["org"]["mssp"] = False                       # but self_publish stays True
+    import io
+    out = io.StringIO()
+    gh = FakeGH()
+    Wizard(root, UI(answers=ans, out=out), gh, catalog_loader=lambda: CATALOG,
+           network=False, check_credentials=lambda u, i, k: (True, "key works", 1)).run()
+    assert "org.self_publish is ignored" in out.getvalue()
+    assert not any(t.get("customer_namespace") for t in config.tenants(root).values())
+    assert not config.defaults(root).get("customer_namespaces")

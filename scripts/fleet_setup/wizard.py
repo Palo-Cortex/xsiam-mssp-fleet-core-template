@@ -335,15 +335,25 @@ rollbacks are still allowed outside it.
         else:
             a["change_window"] = None
 
-        ui.explain("""
+        # Self-publishing tenant owners are an MSSP's CUSTOMERS (separate
+        # organisations building on their own tenants). A single organisation
+        # owns all its tenants and content, and the fleet already leaves
+        # anything it didn't pin alone, so the question only applies to MSSPs.
+        if a["mssp"]:
+            ui.explain("""
 Some tenant owners build content on their OWN tenant and publish it themselves
 (e.g. "build in production, then release"). The fleet keeps clear of that
 content by a name PREFIX each such owner uses (e.g. acme-). You'll set the
 prefix per tenant in step 4.
 """)
-        a["self_publish"] = ui.confirm("org.self_publish",
-                                       "Do any tenant owners publish their own content to their tenant?",
-                                       a.get("self_publish", False))
+            a["self_publish"] = ui.confirm("org.self_publish",
+                                           "Do any tenant owners publish their own content to their tenant?",
+                                           a.get("self_publish", False))
+        else:
+            if ui.unattended and ui.lookup("org.self_publish") is True:
+                ui.warn("org.self_publish is ignored: tenant owners publishing their own "
+                        "content only applies to MSSPs (org.mssp: false)")
+            a["self_publish"] = False
 
         left = config.example_leftovers(self.repo)
         keep_pack = False

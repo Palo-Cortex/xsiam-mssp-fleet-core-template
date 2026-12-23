@@ -23,9 +23,10 @@ prod. Every tenant in a ring gets a version when it's promoted to that ring
 Only operational (child) tenants are managed: an XSIAM parent/console tenant
 can't run playbooks or scripts, so there's nothing to deploy to it.
 
-If tenant owners build and publish their own content (for example "build in
-production, then release"), you register a name prefix for them so the fleet
-never touches that content.
+If you're an MSSP and some customers build and publish their own content (for
+example "build in production, then release"), you register a name prefix for
+them so the fleet never touches that content. Non-MSSPs aren't asked: you own
+every tenant, and the fleet already leaves content it didn't pin alone.
 
 ## Before you start
 
@@ -41,7 +42,7 @@ never touches that content.
 | Step | You decide | The wizard writes / sets |
 |---|---|---|
 | 1 Check tools | — | verifies Python, git, `gh` login, your own repo, admin, clean `main` |
-| 2 Organisation | MSSP or not, promotion path, soak days, prod change window, whether tenant owners publish their own content | `fleet/policies.yml`, `fleet/pins/<ring>.yml`, workflow ring choices, `release_base`; removes the template examples |
+| 2 Organisation | MSSP or not, promotion path, soak days, prod change window, whether tenant owners publish their own content (MSSPs only) | `fleet/policies.yml`, `fleet/pins/<ring>.yml`, workflow ring choices, `release_base`; removes the template examples |
 | 3 Content | packs every tenant gets (from the upstream catalog) | `fleet/defaults.yml › base`, pins at the catalog's current versions |
 | 4 Tenants | at least one tenant per ring, then any additional (e.g. customer production) tenants: API URL, key ID, key; ring; canary; owner prefix | key **checked live**, stored as `<TENANT>_CREDS` in the ring's GitHub Environment; `fleet/tenants/<name>.yml` |
 | 5 Approvers | who approves prod, PR approvals, optional promotion App | `.github/CODEOWNERS`, `FLEET_APP_ID` / `FLEET_APP_PRIVATE_KEY` |

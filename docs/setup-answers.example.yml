@@ -5,7 +5,7 @@
 # `api_key_env` names an environment variable that holds the key.
 
 org:
-  mssp: false
+  mssp: true                   # self_publish / prefixes below are MSSP-only
   topology: qa-prod            # dev-qa-prod | qa-prod | dev-prod
   soak:
     prod: 3                    # days a version runs in qa before prod

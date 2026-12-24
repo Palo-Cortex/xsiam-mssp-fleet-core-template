@@ -214,8 +214,9 @@ def test_interactive_run_with_mostly_defaults(tmp_path):
         "", "acme-qa.xdr.us.paloaltonetworks.com", "5", "k1", "", "", "", "n",
         "", "https://api-acme.xdr.us.paloaltonetworks.com", "6", "k2", "acme-prod", "", "", "y", "n",
         "",
-        # step 5: default approver/approvals/codeowners, skip the App
-        "", "", "", "n",
+        # step 5: default approver (you) → approvals default to 0 (a solo fleet
+        # can't approve its own PRs), so no CODEOWNERS question; skip the App
+        "", "", "n",
         # step 7 publish, step 8 merge queue, step 9 no remote check, not live yet
         "", "", "n", "n",
     ])
@@ -242,6 +243,37 @@ def test_interactive_run_with_mostly_defaults(tmp_path):
     assert t["acme-prod"]["canary"] is True and t["acme-prod"]["host_token"] == "acme"
     assert json.loads(gh.secrets[("fleet-nonprod", "ACME_QA_CREDS")])["api_key"] == "k1"
     assert config.defaults(root)["base"] == ["soc-optimization-unified", "soc-framework-nist-ir-ai"]
+    reviews = gh.protection["main"]["required_pull_request_reviews"]
+    assert reviews["required_approving_review_count"] == 0
+
+
+def test_solo_approver_with_approvals_is_warned_and_reset(tmp_path, monkeypatch):
+    """Only you approve but you ask for 1 approval → warned; declining resets to 0."""
+    monkeypatch.setenv("WIZ_TEST_KEY", "k")
+    root = scratch_fleet(tmp_path)
+    answers = _answers("qa-prod", ["qa", "prod"])
+    answers["owners"] = {"approvers": "@Alice", "approvals": 1, "approvals_solo_ok": False}
+    gh = FakeGH()
+    wiz, out = _wizard(root, answers, gh)
+    wiz.run()
+    assert "only approver" in out.getvalue()
+    assert gh.protection["main"]["required_pull_request_reviews"]["required_approving_review_count"] == 0
+
+
+def test_kept_example_pack_is_recorded_and_doctor_accepts_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("WIZ_TEST_KEY", "k")
+    root = scratch_fleet(tmp_path)
+    answers = _answers("qa-prod", ["qa", "prod"])
+    answers["org"]["keep_example_pack"] = True
+    gh = FakeGH()
+    _wizard(root, answers, gh)[0].run()
+
+    assert (root / "Packs" / config.EXAMPLE_PACK).is_dir()
+    assert config.defaults(root)["keep_example_pack"] is True
+    sections = Doctor(root, gh=gh, catalog_loader=lambda: CATALOG).run()
+    by_title = {x.title: x.status for _s, res in sections for x in res}
+    assert by_title["template examples removed"] == OK
+    assert "example pack kept" in by_title
 
 
 def test_documented_example_answers_file_runs(tmp_path, monkeypatch):

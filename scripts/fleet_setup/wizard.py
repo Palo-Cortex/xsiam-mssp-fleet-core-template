@@ -361,7 +361,8 @@ prefix per tenant in step 4.
             ui.info("template examples present: " + ", ".join(left))
             keep_pack = (self.repo / "Packs" / config.EXAMPLE_PACK).exists() and ui.confirm(
                 "org.keep_example_pack", "Keep the example pack (Packs/ExamplePack) as a starting "
-                "point for your own content?", False)
+                "point for your own content?", bool(a.get("keep_example_pack", False)))
+        a["keep_example_pack"] = keep_pack
         self.save()
 
         # ---- apply ----
@@ -382,7 +383,8 @@ prefix per tenant in step 4.
                      if p.get("customer_namespace")})
         config.update_defaults(self.repo,
                                release_base=config.release_base_for(server, self.gh.repo),
-                               customer_namespaces=ns)
+                               customer_namespaces=ns,
+                               keep_example_pack=keep_pack)
         code, msg = self.script("mssp_catalog.py", "--write")
         if code:
             raise Abort(f"couldn't regenerate mssp_pack_catalog.json: {msg}")
@@ -611,8 +613,19 @@ Use GitHub usernames (@alice) or teams (@your-org/secops).
 PULL REQUEST APPROVALS: how many people (other than the author) must approve a
 change. Use 0 if you work alone — GitHub doesn't let you approve your own PR.
 """)
+        # Only you approve → default 0: GitHub won't let you approve your own PR,
+        # and branch protection binds admins too, so 1 would block every merge.
+        solo = [x.lstrip("@").lower() for x in a["approvers"]] == [str(me).lower()]
         a["approvals"] = int(ui.ask("owners.approvals", "Required approvals per pull request",
-                                    a.get("approvals", 1 if org else 0), validate=_int_range(0, 6)))
+                                    a.get("approvals", 0 if solo or not org else 1),
+                                    validate=_int_range(0, 6)))
+        if solo and a["approvals"] > 0:
+            ui.warn(f"you (@{me}) are the only approver, and GitHub doesn't let you approve your "
+                    f"own pull requests — every PR you open will stay blocked until someone "
+                    f"else approves it")
+            if not ui.confirm("owners.approvals_solo_ok", "Keep it anyway?", False):
+                a["approvals"] = 0
+                ui.ok("required approvals per pull request: 0")
         a["code_owners"] = a["approvals"] > 0 and ui.confirm(
             "owners.code_owners", "Require the approvers above to review prod pins, policy, "
             "scripts and workflows (CODEOWNERS)?", a.get("code_owners", True))
@@ -646,7 +659,9 @@ without it you re-trigger ring-gate on promote PRs by hand.
         ui.explain(f"""
   1. Open (pre-filled):  {url}
   2. Click "Create GitHub App". Note the App ID shown at the top.
-  3. Under "Private keys", click "Generate a private key". A file named like
+  3. Generate a private key: on the App's settings page, under "Credentials"
+     → "Key pairs" (older GitHub: "Private keys"), click "Generate a private
+     key" — NOT a client secret. A file named like
      {name}.<date>.private-key.pem downloads (usually to ~/Downloads).
   4. Left menu → "Install App" → install it on ONLY {self.gh.repo}.
 """)

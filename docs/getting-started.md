@@ -135,8 +135,9 @@ Required repo settings:
 ## 5. Go live
 
 CI ships safe: `converge` runs a **dry-run** on every push (prints the plan,
-touches no tenant, needs no secrets). When your tenants and secrets are in
-place, set the repo variable:
+touches no tenant, needs no secrets, and runs outside the ring Environments,
+so it never waits for approvers). When your tenants and secrets are in
+place, set the **repository** variable (not an Environment variable):
 
 ```
 FLEET_LIVE = true

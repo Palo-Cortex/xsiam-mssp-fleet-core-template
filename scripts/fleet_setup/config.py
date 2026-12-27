@@ -243,9 +243,19 @@ def _replace_list_block(text, key, items):
     return text + sep + body
 
 
-def update_defaults(repo, base=None, release_base=None, customer_namespaces=None):
+KEEP_EXAMPLE_PACK_NOTE = ("# You chose to keep Packs/ExamplePack as a starting point; "
+                          "doctor won't flag it.\n")
+
+
+def update_defaults(repo, base=None, release_base=None, customer_namespaces=None,
+                    keep_example_pack=None):
     p = Path(repo) / "fleet" / "defaults.yml"
     text = p.read_text()
+    if keep_example_pack is not None:
+        text = re.sub(r"(?m)^(?:" + re.escape(KEEP_EXAMPLE_PACK_NOTE) + r")?^keep_example_pack:.*\n?",
+                      "", text).rstrip("\n") + "\n"
+        if keep_example_pack:      # appended last, so re-runs replace it in place
+            text += f"\n{KEEP_EXAMPLE_PACK_NOTE}keep_example_pack: true\n"
     if base is not None:
         text = _replace_list_block(text, "base", base)
     if customer_namespaces is not None:

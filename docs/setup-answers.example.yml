@@ -15,7 +15,7 @@ org:
     start: "14:00"             # UTC
     end: "22:00"
   self_publish: true           # some tenant owners publish their own content
-  keep_example_pack: false
+  keep_example_pack: false     # true keeps Packs/ExamplePack and records it in fleet/defaults.yml
 
 content:
   base: [soc-optimization-unified, soc-framework-nist-ir-ai]
@@ -45,7 +45,8 @@ tenants:
 
 owners:
   approvers: "@alice @acme/secops"
-  approvals: 1
+  approvals: 1                 # use 0 if you're the only approver (you can't approve your own PR);
+                               # a solo approver with approvals > 0 also needs approvals_solo_ok: true
   code_owners: true
 
 app:

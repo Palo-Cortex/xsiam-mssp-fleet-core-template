@@ -356,3 +356,18 @@ def test_doctor_flags_configured_but_uninstalled_app(tmp_path):
     assert "promotion App installed" in _fails(root, gh)
     gh.app_installed = True
     assert "promotion App installed" not in _fails(root, gh)
+
+
+def test_keep_example_pack_marker_toggles_cleanly(tmp_path):
+    from fleet_setup import config
+    d = tmp_path / "fleet"
+    d.mkdir()
+    orig = "base:\n  - a\n"
+    (d / "defaults.yml").write_text(orig)
+    for _ in range(2):        # re-runs replace the marker, never stack it
+        config.update_defaults(tmp_path, keep_example_pack=True)
+    text = (d / "defaults.yml").read_text()
+    assert text.count("keep_example_pack: true") == 1
+    assert text.startswith(orig) and config.defaults(tmp_path)["keep_example_pack"] is True
+    config.update_defaults(tmp_path, keep_example_pack=False)
+    assert (d / "defaults.yml").read_text() == orig

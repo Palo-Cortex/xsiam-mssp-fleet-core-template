@@ -216,8 +216,17 @@ class Doctor:
                      "in fleet/defaults.yml"))
 
         left = config.example_leftovers(self.repo)
-        out.append(r(WARN if left else OK, "template examples removed", ", ".join(left),
-                     "re-run the wizard's step 2 to remove them" if left else ""))
+        pack = f"Packs/{config.EXAMPLE_PACK}/"
+        if pack in left and config.defaults(self.repo).get("keep_example_pack"):
+            left.remove(pack)
+            out.append(r(INFO, "example pack kept", f"{pack} (fleet/defaults.yml keep_example_pack: true)"))
+        hint = ""
+        if left:
+            hint = "delete them: git rm -r " + " ".join(left)
+            if pack in left:
+                hint += (" && python scripts/mssp_catalog.py --write — or, to keep the example "
+                         "pack, set keep_example_pack: true in fleet/defaults.yml")
+        out.append(r(WARN if left else OK, "template examples removed", ", ".join(left), hint))
 
         last = (ringpol.get(rings[-1]) or {})
         out.append(r(OK if last.get("require_lock") else WARN,

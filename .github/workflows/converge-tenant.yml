@@ -28,7 +28,13 @@ jobs:
   converge:
     name: converge ${{ inputs.tenant }}
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    # Live runs use the ring's Environment (secrets + required reviewers). A
+    # dry-run (FLEET_LIVE not 'true') reads no secrets and writes nothing, so it
+    # runs WITHOUT the Environment: a new fleet's first converge, and every
+    # dry-run after it, doesn't wait for (or notify) the prod approvers.
+    # FLEET_LIVE must be a repository (or org) variable — the setup wizard sets
+    # it there. An Environment-scoped FLEET_LIVE isn't visible here.
+    environment: ${{ vars.FLEET_LIVE == 'true' && inputs.environment || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }        # orphan bounding reads fleet/pins history

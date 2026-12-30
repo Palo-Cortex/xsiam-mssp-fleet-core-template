@@ -19,6 +19,7 @@ Collaborators are injected (ui, gh, credential checker, catalog loader, git)
 so the whole flow runs unattended in tests and from an answers file.
 """
 import json
+import urllib.parse
 import os
 import re
 import subprocess
@@ -247,14 +248,88 @@ You can stop at any time (Ctrl-C) and re-run to continue where you left off.
         existing = config.tenants(self.repo)
         missing = [r_ for r_ in self.all_rings()
                    if not any(p.get("ring") == r_ for p in existing.values())]
-        if not self.add_tenant("tenant", default_ring=(missing or self.all_rings())[0]):
+        t = self.add_tenant("tenant", default_ring=(missing or self.all_rings())[0])
+        if not t:
             return
+        if t["ring"] == self.rings()[-1]:
+            env = config.environment_for(t["ring"], self.rings())
+            self.ui.explain(f"""
+DRIFT reads what's installed on {t['name']}. With its deploy key that needs a
+{env} approval on every run; a separate READ-ONLY key lets drift run
+unattended (e.g. on a daily schedule).
+""")
+            if self.ui.confirm("tenant.drift_key", f"Add a read-only drift key for {t['name']} now?", False):
+                try:      # the tenant itself is saved; don't strand it over the extra key
+                    self._drift_key_for(t["name"], "drift")
+                except Abort as e:
+                    self.ui.warn(f"read-only key not added: {e}\n"
+                                 f"      add it later:  python scripts/setup_wizard.py drift-key")
         self.ui.say()
         self.ui.say(bold("Checking"))
         self.step_verify()
         self.ui.say()
         self.ui.say(bold("Saving"))
         self.step_publish()
+
+    def drift_key_flow(self):
+        """`setup_wizard.py drift-key`: a read-only key so drift runs without approval."""
+        self._connect()
+        ui = self.ui
+        ui.say(bold("Read-only drift key"))
+        self._confirm_leftovers()
+        tenants = config.tenants(self.repo)
+        if not tenants:
+            raise Abort("no tenants yet — run the setup wizard first")
+        last = self.rings()[-1]
+        todo = [n for n, p in sorted(tenants.items())
+                if p.get("drift_credentials") != config.DRIFT_READONLY]
+        default = next((n for n in todo if tenants[n].get("ring") == last), (todo or sorted(tenants))[0])
+        name = ui.choose("drift.tenant", "Which tenant?",
+                         [(n, f"{n}  {dim(tenants[n].get('ring', '?'))}"
+                           + (dim("  (has a read-only key)") if n not in todo else ""))
+                          for n in sorted(tenants)], default)
+        if not self._drift_key_for(name, "drift"):
+            return
+        ui.say()
+        ui.say(bold("Saving"))
+        self.step_publish()
+
+    def _drift_key_for(self, name, key):
+        """Ask for, test and store tenant `name`'s read-only key; mark its tenant file."""
+        ui = self.ui
+        p = config.tenants(self.repo)[name]
+        ref = p.get("credentials_ref") or config.credentials_ref(name)
+        ui.explain(f"""
+In {name}'s XSIAM console create a SEPARATE key for drift:
+  Settings → Configurations → Integrations → API Keys → + New Key
+  Security Level: Standard   Role: the least-privileged role that can VIEW
+  installed content packs (e.g. a viewer role, or a custom role with only that
+  permission). NOT Instance Administrator — this key runs without an approval.
+  Comment it, e.g. "fleet drift (read-only)".
+The wizard can't see a key's role, so the read-only part is up to you.
+""")
+        got = self._ask_key(key, "the read-only key")
+        if got is None:
+            return False
+        url, key_id, api_key = got
+        guard = p.get("host_token") or name
+        if guard.lower() not in urllib.parse.urlparse(url).netloc.lower():
+            raise Abort(f"{url} doesn't contain '{guard}' ({name}'s host guard) — "
+                        f"is this {name}'s API URL? Nothing was stored.")
+        creds = json.dumps({"base_url": url, "api_key": api_key, "auth_id": str(key_id)})
+        secret = config.drift_secret(ref)
+        try:
+            self.gh.ensure_environment(config.ENV_READONLY, main_only=True)
+            self.gh.set_secret(secret, creds, env=config.ENV_READONLY)
+            ui.ok(f"stored secret {secret} in Environment {config.ENV_READONLY}")
+        except GhError as e:
+            raise Abort(f"couldn't store the secret ({str(e).splitlines()[0]}). "
+                        f"Nothing was changed in the repo.")
+        config.set_drift_readonly(self.repo, name)
+        ui.ok(f"fleet/tenants/{name}.yml: drift_credentials: readonly")
+        self.a.setdefault("tenants", {}).setdefault(name, {})["drift_credentials"] = config.DRIFT_READONLY
+        self.save()
+        return True
 
     def _confirm_leftovers(self):
         """The save at the end commits EVERY changed file. Files left by an
@@ -524,10 +599,9 @@ ring's Environment — it is never written to the repository.
             return None
         return None
 
-    def add_tenant(self, key, default_ring=None):
+    def _ask_key(self, key, what="this tenant"):
+        """Prompt for an API URL + key and test it. (url, key_id, key), or None to skip."""
         ui = self.ui
-        rings = self.all_rings()
-        existing = config.tenants(self.repo)
         while True:
             raw = ui.ask(f"{key}.api_url", "Tenant API URL (from \"Copy API URL\")",
                          validate=lambda v: None if xsiam.normalize_api_url(v)[0] else "required")
@@ -541,18 +615,27 @@ ring's Environment — it is never written to the repository.
             ok, msg, _count = self.check_credentials(url, key_id, api_key)
             if ok:
                 ui.ok(msg)
-                break
+                return url, key_id, api_key
             ui.fail(msg)
             choice = ui.choose(f"{key}.on_fail", "What now?", [
                 ("retry", "Re-enter the URL and key"),
                 ("keep", "Save it anyway (I'll fix access later; doctor --remote re-checks)"),
-                ("skip", "Skip this tenant")], "retry")
+                ("skip", f"Skip {what}")], "retry")
             if choice == "skip":
                 return None
             if choice == "keep":
-                break
+                return url, key_id, api_key
             if ui.unattended:
                 raise AnswerError(f"{key}: credential check failed: {msg}")
+
+    def add_tenant(self, key, default_ring=None):
+        ui = self.ui
+        rings = self.all_rings()
+        existing = config.tenants(self.repo)
+        got = self._ask_key(key)
+        if got is None:
+            return None
+        url, key_id, api_key = got
 
         name = ui.ask(f"{key}.name", "Short tenant name (used in file and secret names)",
                       xsiam.suggest_tenant_name(url),

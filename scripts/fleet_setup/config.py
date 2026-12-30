@@ -26,6 +26,10 @@ TOPOLOGY_LABELS = {
     "dev-prod": "Dev → Prod        (build/validate in dev, release to prod)",
 }
 ENV_NONPROD, ENV_PROD = "fleet-nonprod", "fleet-prod"
+# drift reads installed packs with a separate READ-ONLY key per tenant, in an
+# Environment without required reviewers, so scheduled drift runs unattended
+ENV_READONLY = "fleet-readonly"
+DRIFT_READONLY = "readonly"
 # msspparent: shipped by older template versions (an XSIAM parent tenant can't
 # run content, so the fleet no longer models one) — still cleaned up if present.
 EXAMPLE_TENANTS = ["devlab01", "qacanary01", "prodcustomer01", "msspparent"]
@@ -289,12 +293,38 @@ def render_tenant(t):
         lines.append("canary: true                 # converged first; the rest of the ring waits for it")
     if t.get("customer_namespace"):
         lines.append(f"customer_namespace: {t['customer_namespace']}   # this tenant's owner publishes {t['customer_namespace']}* content")
+    if t.get("drift_credentials") == DRIFT_READONLY:
+        lines.append(DRIFT_LINE.format(ref=t["credentials_ref"]))
     lines.append("")
     lines.append("groups: []")
     extras = t.get("extras") or []
     lines += ["extras: []"] if not extras else ["extras:"] + [f"  - {x}" for x in extras]
     lines += ["pin_overrides: {}", "custom: []"]
     return "\n".join(lines) + "\n"
+
+
+DRIFT_LINE = ("drift_credentials: readonly   # drift reads with {ref}_RO_CREDS in "
+              + ENV_READONLY + " (no approval)")
+
+
+def drift_secret(ref):
+    return f"{ref}_RO_CREDS"
+
+
+def set_drift_readonly(repo, name):
+    """Mark a tenant's drift as using its read-only key — an in-place edit
+    (tenant files are hand-edited), replacing any existing drift_credentials."""
+    p = Path(repo) / "fleet" / "tenants" / f"{name}.yml"
+    text = p.read_text()
+    ref = (yaml.safe_load(text) or {}).get("credentials_ref") or credentials_ref(name)
+    line = DRIFT_LINE.format(ref=ref)
+    text, n = re.subn(r"(?m)^drift_credentials:.*$", line, text)
+    if not n:
+        text, n = re.subn(r"(?m)^(credentials_ref:.*)$", lambda m: m.group(1) + "\n" + line, text, count=1)
+    if not n:
+        text = text.rstrip("\n") + "\n" + line + "\n"
+    yaml.safe_load(text)      # never leave a broken file behind
+    p.write_text(text)
 
 
 def write_tenant(repo, t):

@@ -114,6 +114,15 @@ Environment (`fleet/policies.yml › rings.<ring>.environment`: `fleet-nonprod`,
 tenants' secrets **in the `fleet-prod` Environment** so nonprod jobs cannot
 read them.
 
+Drift only *reads* tenants, but with the deploy key it inherits `fleet-prod`'s
+required approval, so every prod drift run waits for an approver. Give such a
+tenant a separate **read-only** XSIAM key (`python scripts/setup_wizard.py
+drift-key`): it is stored as `<REF>_RO_CREDS` in the `fleet-readonly`
+Environment (no reviewers, `main` only), the tenant file gets
+`drift_credentials: readonly`, and drift then runs unattended for it. The key
+needs only a role that can view installed content packs, never Instance
+Administrator.
+
 Required repo settings:
 
 - **Branch protection on `main`**: require the **ring-gate / gate** check,

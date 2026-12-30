@@ -4,9 +4,15 @@
 # Only performs work if the FLEET_LIVE repo variable is 'true'.
 #
 #   plan    list every tenant with its credentials_ref and ring Environment
-#   fetch   one job PER TENANT, in that tenant's Environment, with ONLY that
-#           tenant's secret: read installed packs (update_installed_state.py)
-#           and upload a one-tenant installed_state artifact
+#   fetch   one job PER TENANT with ONLY that tenant's secret: read installed
+#           packs (update_installed_state.py) and upload a one-tenant
+#           installed_state artifact. A tenant with
+#             drift_credentials: readonly
+#           reads with its READ-ONLY key <REF>_RO_CREDS in the fleet-readonly
+#           Environment (no required reviewers), so drift runs unattended.
+#           Any other tenant reads with its deploy key in its ring Environment,
+#           so a ring with required reviewers (prod) waits for an approval.
+#           Add a read-only key: python scripts/setup_wizard.py drift-key
 #   report  merge the artifacts, compare RESOLVED (ring pins) vs installed, and
 #           open — or update — a single `drift` issue
 #
@@ -44,9 +50,12 @@ jobs:
           out = []
           for f in sorted(Path("fleet/tenants").glob("*.yml")):
               t = yaml.safe_load(f.read_text()) or {}
+              ref = t.get("credentials_ref") or f.stem.upper()
+              ro = t.get("drift_credentials") == "readonly"
               out.append({"tenant": f.stem,
-                          "credentials_ref": t.get("credentials_ref") or f.stem.upper(),
-                          "environment": (pol.get(t.get("ring")) or {}).get("environment") or ""})
+                          "secret_ref": f"{ref}_RO" if ro else ref,
+                          "environment": "fleet-readonly" if ro else
+                                         (pol.get(t.get("ring")) or {}).get("environment") or ""})
           print(f"tenants={json.dumps(out)}")
           PY
 
@@ -67,10 +76,11 @@ jobs:
       - name: Installed state for ${{ matrix.t.tenant }}
         env:
           TENANT: ${{ matrix.t.tenant }}
-          FLEET_TENANT_CREDS: ${{ secrets[format('{0}_CREDS', matrix.t.credentials_ref)] }}
-          FLEET_TENANT_BASE_URL: ${{ secrets[format('{0}_BASE_URL', matrix.t.credentials_ref)] }}
-          FLEET_TENANT_API_KEY: ${{ secrets[format('{0}_API_KEY', matrix.t.credentials_ref)] }}
-          FLEET_TENANT_AUTH_ID: ${{ secrets[format('{0}_AUTH_ID', matrix.t.credentials_ref)] }}
+          # secret_ref is <REF>_RO for a read-only drift key, else <REF>
+          FLEET_TENANT_CREDS: ${{ secrets[format('{0}_CREDS', matrix.t.secret_ref)] }}
+          FLEET_TENANT_BASE_URL: ${{ secrets[format('{0}_BASE_URL', matrix.t.secret_ref)] }}
+          FLEET_TENANT_API_KEY: ${{ secrets[format('{0}_API_KEY', matrix.t.secret_ref)] }}
+          FLEET_TENANT_AUTH_ID: ${{ secrets[format('{0}_AUTH_ID', matrix.t.secret_ref)] }}
         run: |
           set -euo pipefail
           eval "$(python scripts/load_creds.py "$TENANT")"

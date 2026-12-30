@@ -281,6 +281,47 @@ class Doctor:
             out.append(r(OK, "every pinned pack is fetchable"))
         return out
 
+    def _drift_access(self, tenants, ringpol, envs, admin):
+        """Drift reads every tenant. A read-only key (fleet-readonly, no reviewers)
+        lets it run unattended; otherwise it uses the deploy key in the ring's
+        Environment and waits for that Environment's approval."""
+        out, reviewers, ro_names = [], {}, None
+
+        def needs_approval(env):
+            if env not in reviewers:
+                reviewers[env] = bool(env in envs and self.gh.environment_reviewers(envs[env]))
+            return reviewers[env]
+
+        ro_env = config.ENV_READONLY
+        for t, p in sorted(tenants.items()):
+            ref = p.get("credentials_ref") or ""
+            if p.get("drift_credentials") == config.DRIFT_READONLY:
+                secret = config.drift_secret(ref)
+                if ro_env not in envs:
+                    out.append(r(FAIL, f"read-only drift key for {t}", f"Environment {ro_env} not found",
+                                 "python scripts/setup_wizard.py drift-key"))
+                elif admin:
+                    if ro_names is None:
+                        ro_names = self.gh.secret_names(ro_env)
+                    ok = secret in ro_names
+                    out.append(r(OK if ok else FAIL, f"read-only drift key for {t}",
+                                 f"{secret} in {ro_env}" if ok else f"{secret} not found in {ro_env}",
+                                 "" if ok else "python scripts/setup_wizard.py drift-key"))
+            else:
+                env = (ringpol.get(p.get("ring")) or {}).get("environment") or ""
+                if env and needs_approval(env):
+                    out.append(r(INFO, f"drift for {t} waits for a {env} approval",
+                                 "it reads with the deploy key, so scheduled drift can't run unattended",
+                                 "add a read-only key:  python scripts/setup_wizard.py drift-key"))
+        if ro_env in envs:
+            gated = needs_approval(ro_env)
+            out.append(r(WARN if gated else OK, f"{ro_env} has no required reviewers",
+                         "it has some — drift will wait for an approval" if gated else
+                         "drift runs unattended for tenants with a read-only key",
+                         f"remove the required reviewers from {ro_env} (it holds read-only "
+                         "keys only)" if gated else ""))
+        return out
+
     def github(self):
         if not self.gh or not self.repo_meta:
             return [r(SKIP, "GitHub settings", "gh not logged in / repo not found",
@@ -336,6 +377,8 @@ class Doctor:
                 else:
                     out.append(r(FAIL, f"secret for {t}", f"{ref}_CREDS not found in {env}",
                                  f"python scripts/setup_wizard.py add-tenant  (re-enter {t}'s key)"))
+
+            out += self._drift_access(tenants, ringpol, envs, admin)
 
         labels = self.gh.label_names()
         miss = [x for x in ("rollback", "promotion") if x not in labels]

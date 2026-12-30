@@ -121,6 +121,9 @@ semantics, converge fan-out, drift):
 ## Respond to drift
 1. The **drift** workflow (`workflow_dispatch`; enable its commented-out
    schedule when live) opens an issue listing `tenant / pack / installed ≠ resolved`.
+   Before enabling the schedule, give every tenant in an approval-guarded ring
+   (prod) a read-only key (`setup_wizard.py drift-key`); `doctor` lists the
+   tenants whose drift still waits for an approval.
 2. Re-converge the tenant (re-run `converge` for its ring), or if the difference
    is intentional, set a `pin_overrides` entry so it is no longer drift.
 3. Packs shown as **UNMANAGED** are installed but not resolved (a Marketplace pack

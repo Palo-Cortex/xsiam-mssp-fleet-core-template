@@ -151,6 +151,12 @@ class Wizard:
             self.ui.say(bold("Setup complete.") + " Re-check any time with: "
                         "python scripts/setup_wizard.py doctor")
 
+    def _example_pack_commit(self):
+        """The last commit that still had the template's example pack, or None."""
+        sha = self.git("log", "-1", "--format=%H", "--diff-filter=AM", "--",
+                       f"Packs/{config.EXAMPLE_PACK}/pack_metadata.json", check=False).strip()
+        return sha or None
+
     def _unsaved_changes(self):
         """Files changed since the last save (wizard progress excluded)."""
         return [ln for ln in self.git("status", "--porcelain", check=False).splitlines()
@@ -236,6 +242,7 @@ You can stop at any time (Ctrl-C) and re-run to continue where you left off.
         """`setup_wizard.py add-tenant`: one tenant, checked and saved."""
         self._connect()
         self.ui.say(bold("Add a tenant"))
+        self._confirm_leftovers()
         self.ui.say(xsiam.HOW_TO_CREATE_KEY)
         existing = config.tenants(self.repo)
         missing = [r_ for r_ in self.all_rings()
@@ -248,6 +255,21 @@ You can stop at any time (Ctrl-C) and re-run to continue where you left off.
         self.ui.say()
         self.ui.say(bold("Saving"))
         self.step_publish()
+
+    def _confirm_leftovers(self):
+        """The save at the end commits EVERY changed file. Files left by an
+        unfinished earlier run (e.g. a tenant file from an add-tenant that
+        stopped before its PR) would ride along unnoticed, so list them first."""
+        left = self._unsaved_changes()
+        if not left:
+            return
+        self.ui.warn(f"{len(left)} uncommitted file(s) from earlier work would be saved "
+                     "with this tenant:\n" + "\n".join(f"      {ln}" for ln in left))
+        if not self.ui.confirm("tenant.include_leftovers", "Include them in this change?", False):
+            raise Abort("nothing changed. Review them first (git status / git diff), then "
+                        "commit, or discard them (git restore <file>, or git clean for new "
+                        "files), and run add-tenant again. A leftover tenant may also have "
+                        "stored its secret: check with  gh secret list --env <environment>")
 
     def _offer_new_repo(self):
         ui = self.ui
@@ -356,12 +378,19 @@ prefix per tenant in step 4.
             a["self_publish"] = False
 
         left = config.example_leftovers(self.repo)
-        keep_pack = False
+        pack_dir = self.repo / "Packs" / config.EXAMPLE_PACK
+        # already removed (by an earlier run)? it can come back from git history
+        restore_from = None if pack_dir.exists() else self._example_pack_commit()
         if left:
             ui.info("template examples present: " + ", ".join(left))
-            keep_pack = (self.repo / "Packs" / config.EXAMPLE_PACK).exists() and ui.confirm(
-                "org.keep_example_pack", "Keep the example pack (Packs/ExamplePack) as a starting "
-                "point for your own content?", bool(a.get("keep_example_pack", False)))
+        keep_pack = (pack_dir.exists() or bool(restore_from)) and ui.confirm(
+            "org.keep_example_pack", "Keep the example pack (Packs/ExamplePack) as a starting "
+            "point for your own content?" + ("" if pack_dir.exists() else " (it was removed "
+                                             "earlier; yes restores it)"),
+            bool(a.get("keep_example_pack", False)))
+        if keep_pack and restore_from:
+            self.git("checkout", restore_from, "--", f"Packs/{config.EXAMPLE_PACK}")
+            ui.ok(f"restored Packs/{config.EXAMPLE_PACK} from git history")
         a["keep_example_pack"] = keep_pack
         self.save()
 

@@ -471,3 +471,46 @@ def test_non_mssp_is_not_asked_about_self_publishing(tmp_path, monkeypatch):
     assert "org.self_publish is ignored" in out.getvalue()
     assert not any(t.get("customer_namespace") for t in config.tenants(root).values())
     assert not config.defaults(root).get("customer_namespaces")
+
+
+def test_add_tenant_stops_on_leftovers_from_an_unfinished_run(tmp_path, monkeypatch):
+    """A tenant file left by an add-tenant that stopped before its PR must not
+    ride along silently with the next tenant (seen on fleet-test-dqp)."""
+    monkeypatch.setenv("WIZ_TEST_KEY", "k")
+    root = scratch_fleet(tmp_path)
+    gh = FakeGH()
+    _wizard(root, _answers("qa-prod", ["qa", "prod"]), gh)[0].run()
+    (root / "fleet" / "tenants" / "stale.yml").write_text("tenant: stale\nring: prod\n")
+    more = {"tenant": {"api_url": "https://api-beta.xdr.us.paloaltonetworks.com",
+                       "api_key_id": "9", "api_key_env": "WIZ_TEST_KEY", "name": "beta",
+                       "ring": "prod"},
+            "verify": {"lock": False}, "publish": {"confirm": True}}
+
+    wiz, out = _wizard(root, more, gh)
+    with pytest.raises(Abort, match="git status"):
+        wiz.add_tenant_flow()
+    assert "fleet/tenants/stale.yml" in out.getvalue()
+    assert not gh.prs and ("fleet-prod", "BETA_CREDS") not in gh.secrets
+
+    more["tenant"]["include_leftovers"] = True
+    _wizard(root, more, gh)[0].add_tenant_flow()
+    assert gh.prs and ("fleet-prod", "BETA_CREDS") in gh.secrets
+
+
+def test_removed_example_pack_can_be_kept_on_a_rerun(tmp_path, monkeypatch):
+    """Step 2 removed the example pack; re-running step 2 and answering 'keep'
+    restores it from git history instead of never asking again."""
+    monkeypatch.setenv("WIZ_TEST_KEY", "k")
+    root = scratch_fleet(tmp_path)
+    gh = FakeGH()
+    answers = _answers("qa-prod", ["qa", "prod"])
+    _wizard(root, answers, gh)[0].run()
+    assert not (root / "Packs" / config.EXAMPLE_PACK).exists()
+
+    answers["org"].update({"reconfigure": True, "keep_example_pack": True})
+    wiz, out = _wizard(root, answers, gh)
+    wiz.run(only="org")
+    assert (root / "Packs" / config.EXAMPLE_PACK / "pack_metadata.json").is_file()
+    assert "restored Packs/ExamplePack" in out.getvalue()
+    assert config.defaults(root)["keep_example_pack"] is True
+    assert _script(root, "mssp_catalog.py", "--check").returncode == 0

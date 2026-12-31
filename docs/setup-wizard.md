@@ -69,6 +69,7 @@ python scripts/setup_wizard.py --step org      # e.g. change the promotion path
 
 ```bash
 python scripts/setup_wizard.py add-tenant       # connect another tenant (opens a PR)
+python scripts/setup_wizard.py drift-key        # read-only key: drift runs without an approval
 python scripts/setup_wizard.py doctor           # check everything, change nothing
 python scripts/setup_wizard.py doctor --remote  # …and test every stored key from Actions
 ```

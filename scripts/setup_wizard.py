@@ -7,6 +7,8 @@ setup_wizard.py — set up (and later health-check) your XSIAM fleet repository.
     python scripts/setup_wizard.py doctor --remote   …and test every tenant's
                                                  stored key from GitHub Actions
     python scripts/setup_wizard.py add-tenant    connect one more tenant
+    python scripts/setup_wizard.py drift-key     read-only key so drift runs
+                                                 without an approval
     python scripts/setup_wizard.py --step tenants    re-run a single step
 
 Unattended:  --answers answers.yml  (see docs/setup-wizard.md; secrets come
@@ -31,7 +33,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Set up and health-check your XSIAM fleet repo.")
-    ap.add_argument("command", nargs="?", default="setup", choices=["setup", "doctor", "add-tenant"])
+    ap.add_argument("command", nargs="?", default="setup", choices=["setup", "doctor", "add-tenant", "drift-key"])
     ap.add_argument("--answers", help="YAML answers file for an unattended run")
     ap.add_argument("--step", choices=[s for s, _ in STEPS], help="run one setup step only")
     ap.add_argument("--remote", action="store_true", help="doctor: test tenant keys from GitHub Actions")
@@ -48,6 +50,9 @@ def main(argv=None):
             return 0 if wiz.doctor(offline=args.offline, remote=args.remote) else 1
         if args.command == "add-tenant":
             wiz.add_tenant_flow()
+            return 0
+        if args.command == "drift-key":
+            wiz.drift_key_flow()
             return 0
         wiz.run(only=args.step)
         return 0

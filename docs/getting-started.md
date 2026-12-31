@@ -120,8 +120,12 @@ tenant a separate **read-only** XSIAM key (`python scripts/setup_wizard.py
 drift-key`): it is stored as `<REF>_RO_CREDS` in the `fleet-readonly`
 Environment (no reviewers, `main` only), the tenant file gets
 `drift_credentials: readonly`, and drift then runs unattended for it. The key
-needs only a role that can view installed content packs, never Instance
-Administrator.
+needs only a **read-only role with View access to Marketplace** (installed
+content packs), never Instance Administrator. Which built-in role fits depends
+on the products you're licensed for: on one tenant, "Compliance Administrator"
+set to read-only worked; a custom role with only Marketplace View also does.
+The wizard tests the key with the same call drift makes, but it can't see the
+key's role, so keeping it read-only is up to whoever creates it.
 
 Required repo settings:
 

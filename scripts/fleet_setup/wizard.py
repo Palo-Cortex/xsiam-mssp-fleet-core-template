@@ -302,9 +302,12 @@ unattended (e.g. on a daily schedule).
         ui.explain(f"""
 In {name}'s XSIAM console create a SEPARATE key for drift:
   Settings → Configurations → Integrations → API Keys → + New Key
-  Security Level: Standard   Role: the least-privileged role that can VIEW
-  installed content packs (e.g. a viewer role, or a custom role with only that
-  permission). NOT Instance Administrator — this key runs without an approval.
+  Security Level: Standard
+  Role: a READ-ONLY role with View access to Marketplace (installed content
+  packs). Which built-in role fits depends on the products you're licensed
+  for — e.g. "Compliance Administrator" set to read-only worked on one tenant;
+  a custom role with only Marketplace View also works.
+  NOT Instance Administrator — this key runs without an approval.
   Comment it, e.g. "fleet drift (read-only)".
 The wizard can't see a key's role, so the read-only part is up to you.
 """)

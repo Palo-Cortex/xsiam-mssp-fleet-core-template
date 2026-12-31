@@ -514,3 +514,22 @@ def test_removed_example_pack_can_be_kept_on_a_rerun(tmp_path, monkeypatch):
     assert "restored Packs/ExamplePack" in out.getvalue()
     assert config.defaults(root)["keep_example_pack"] is True
     assert _script(root, "mssp_catalog.py", "--check").returncode == 0
+
+
+def test_two_saves_in_the_same_second_get_different_branches(tmp_path, monkeypatch):
+    """The PR branch is named by the time to the second; a second save within
+    that second (add-tenant twice, fast CI) must not reuse the name."""
+    monkeypatch.setenv("WIZ_TEST_KEY", "k")
+    root = scratch_fleet(tmp_path)
+    gh = FakeGH()
+    _wizard(root, _answers("qa-prod", ["qa", "prod"]), gh)[0].run()
+    import time as _time
+    monkeypatch.setattr(_time, "strftime", lambda fmt, *a: "20260101-000000")
+    for name in ("beta", "gamma"):
+        more = {"tenant": {"api_url": f"https://api-{name}.xdr.us.paloaltonetworks.com",
+                           "api_key_id": "9", "api_key_env": "WIZ_TEST_KEY", "name": name,
+                           "ring": "prod"},
+                "verify": {"lock": False}, "publish": {"confirm": True}}
+        _wizard(root, more, gh)[0].add_tenant_flow()
+    branches = git(root, "branch", "--list", "setup/*", "--format=%(refname:short)").split()
+    assert sorted(branches) == ["setup/20260101-000000", "setup/20260101-000000-2"]

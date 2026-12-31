@@ -953,7 +953,7 @@ ever installs the exact bytes you tested. Strongly recommended.
             self.git("push", "-q", "origin", branch)
             ui.ok(f"pushed to {branch}")
         else:
-            work = f"setup/{time.strftime('%Y%m%d-%H%M%S')}"
+            work = self._free_branch(f"setup/{time.strftime('%Y%m%d-%H%M%S')}")
             if not ui.confirm("publish.confirm", f"{branch} is protected — open a pull request?", True):
                 raise Abort("stopped before saving — re-run to continue")
             self.git("checkout", "-q", "-b", work)
@@ -967,6 +967,15 @@ ever installs the exact bytes you tested. Strongly recommended.
             self.git("checkout", "-q", branch)
             ui.ok(f"pull request: {out.strip()}")
             ui.info("merge it after ring-gate passes")
+
+    def _free_branch(self, base):
+        """`base`, or base-2, base-3… — two saves in the same second (e.g.
+        add-tenant twice in a row) must not collide on the branch name."""
+        name, n = base, 1
+        while self.git("rev-parse", "--verify", "-q", f"refs/heads/{name}", check=False):
+            n += 1
+            name = f"{base}-{n}"
+        return name
 
     # --- 8 protect -----------------------------------------------------------
     def step_protect(self):
